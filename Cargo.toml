@@ -8,7 +8,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.2.7"
+version = "0.2.8"
 edition = "2024"
 authors = ["Yamrc <yamrci@outlook.com>"]
 description = "Third-party ncm client."
@@ -53,7 +53,6 @@ smol = "2.0.2"
 num-bigint = "0.4.6"
 rand = "0.10.1"
 reqwest = "0.13.3"
-rsa = "0.9.10"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 qrcode = "0.14.1"

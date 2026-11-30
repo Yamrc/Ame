@@ -6,8 +6,6 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-blake3.workspace = true
 keyring.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

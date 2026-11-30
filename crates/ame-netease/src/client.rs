@@ -9,6 +9,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const EAPI_BASE: &str = "https://interface.music.163.com/eapi";
 const WEAPI_BASE: &str = "https://music.163.com/weapi";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.1.28.205001";
+const EAPI_APPVER: &str = "9.5.15";
+const EAPI_OS: &str = "android";
+const EAPI_OSVER: &str = "16";
+const EAPI_VERSIONCODE: &str = "5038";
 const EAPI_USER_AGENT: &str = "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)";
 const REFERER: &str = "https://music.163.com";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -156,14 +160,19 @@ fn eapi_encrypt_path(endpoint: &str) -> String {
 
 fn normalize_cookie_pairs(raw_cookie: &str) -> Vec<(String, String)> {
     let mut pairs = parse_cookie_pairs(raw_cookie);
-    upsert_cookie(&mut pairs, "os", "pc");
-    upsert_cookie(&mut pairs, "appver", "3.1.28.205001");
-    upsert_cookie(
-        &mut pairs,
-        "osver",
-        "Microsoft-Windows-10-Professional-build-19045-64bit",
-    );
-    upsert_cookie(&mut pairs, "channel", "netease");
+
+    // Keep the request's encrypted device header internally consistent. Live
+    // probes returned -460 with the legacy PC profile and code 200 with these
+    // Android app fields. Authentication cookies such as MUSIC_U and __csrf
+    // remain untouched.
+    set_cookie(&mut pairs, "os", EAPI_OS);
+    set_cookie(&mut pairs, "appver", EAPI_APPVER);
+    set_cookie(&mut pairs, "osver", EAPI_OSVER);
+    set_cookie(&mut pairs, "versioncode", EAPI_VERSIONCODE);
+    set_cookie(&mut pairs, "channel", "netease");
+    set_cookie(&mut pairs, "resolution", "1920x1080");
+    set_cookie(&mut pairs, "mobilename", "");
+    pairs.retain(|(key, _)| key != "buildver");
     upsert_cookie(&mut pairs, "WEVNSM", "1.0.0");
     pairs
 }
@@ -191,6 +200,11 @@ fn upsert_cookie(pairs: &mut Vec<(String, String)>, key: &str, value: &str) {
     {
         return;
     }
+    pairs.push((key.to_string(), value.to_string()));
+}
+
+fn set_cookie(pairs: &mut Vec<(String, String)>, key: &str, value: &str) {
+    pairs.retain(|(existing_key, _)| existing_key != key);
     pairs.push((key.to_string(), value.to_string()));
 }
 
@@ -227,7 +241,7 @@ fn build_eapi_header(cookie_pairs: &[(String, String)]) -> Vec<(String, String)>
         (
             "osver".to_string(),
             cookie_value(cookie_pairs, "osver")
-                .unwrap_or_default()
+                .unwrap_or(EAPI_OSVER)
                 .to_string(),
         ),
         (
@@ -238,18 +252,20 @@ fn build_eapi_header(cookie_pairs: &[(String, String)]) -> Vec<(String, String)>
         ),
         (
             "os".to_string(),
-            cookie_value(cookie_pairs, "os").unwrap_or("pc").to_string(),
+            cookie_value(cookie_pairs, "os")
+                .unwrap_or(EAPI_OS)
+                .to_string(),
         ),
         (
             "appver".to_string(),
             cookie_value(cookie_pairs, "appver")
-                .unwrap_or("3.1.28.205001")
+                .unwrap_or(EAPI_APPVER)
                 .to_string(),
         ),
         (
             "versioncode".to_string(),
             cookie_value(cookie_pairs, "versioncode")
-                .unwrap_or("140")
+                .unwrap_or(EAPI_VERSIONCODE)
                 .to_string(),
         ),
         (
@@ -312,34 +328,43 @@ pub enum Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_eapi_header, normalize_cookie_pairs};
+    use super::{build_eapi_header, cookie_value, normalize_cookie_pairs};
 
     #[test]
-    fn normalize_cookie_adds_required_defaults() {
-        let pairs = normalize_cookie_pairs("MUSIC_A=guest_token");
+    fn normalize_cookie_adds_android_eapi_profile() {
+        let pairs = normalize_cookie_pairs(
+            "MUSIC_A=guest_token; os=pc; appver=3.1.28.205001; osver=Windows; versioncode=140",
+        );
         assert!(
             pairs
                 .iter()
                 .any(|(k, v)| k == "MUSIC_A" && v == "guest_token")
         );
-        assert!(pairs.iter().any(|(k, v)| k == "os" && v == "pc"));
-        assert!(pairs.iter().any(|(k, v)| k == "appver" && !v.is_empty()));
-        assert!(pairs.iter().any(|(k, v)| k == "channel" && v == "netease"));
+        assert_eq!(cookie_value(&pairs, "os"), Some("android"));
+        assert_eq!(cookie_value(&pairs, "appver"), Some("9.5.15"));
+        assert_eq!(cookie_value(&pairs, "osver"), Some("16"));
+        assert_eq!(cookie_value(&pairs, "versioncode"), Some("5038"));
+        assert_eq!(cookie_value(&pairs, "channel"), Some("netease"));
+        assert_eq!(cookie_value(&pairs, "resolution"), Some("1920x1080"));
+        assert_eq!(cookie_value(&pairs, "buildver"), None);
     }
 
     #[test]
-    fn eapi_header_keeps_auth_cookie() {
-        let pairs = normalize_cookie_pairs("MUSIC_U=user_token; __csrf=csrf_token");
-        let header = build_eapi_header(&pairs);
-        assert!(
-            header
-                .iter()
-                .any(|(k, v)| k == "MUSIC_U" && v == "user_token")
+    fn eapi_header_keeps_auth_cookie_and_uses_android_profile() {
+        let pairs = normalize_cookie_pairs(
+            "MUSIC_U=user_token; __csrf=csrf_token; os=pc; appver=3.1.28.205001",
         );
+        let header = build_eapi_header(&pairs);
+        assert_eq!(cookie_value(&header, "os"), Some("android"));
+        assert_eq!(cookie_value(&header, "appver"), Some("9.5.15"));
+        assert_eq!(cookie_value(&header, "osver"), Some("16"));
+        assert_eq!(cookie_value(&header, "versioncode"), Some("5038"));
+        assert_eq!(cookie_value(&header, "MUSIC_U"), Some("user_token"));
+        assert_eq!(cookie_value(&header, "__csrf"), Some("csrf_token"));
         assert!(
-            header
-                .iter()
-                .any(|(k, v)| k == "__csrf" && v == "csrf_token")
+            cookie_value(&header, "buildver").is_some_and(
+                |value| !value.is_empty() && value.chars().all(|it| it.is_ascii_digit())
+            )
         );
     }
 }
